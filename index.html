@@ -145,8 +145,8 @@
           SFX_ON: '효과음 ON',
           SFX_MUTED: '음소거',
           LANG_LABEL: '언어: 한국어',
-          SHAKE_ON: '흔들림: ON',
-          SHAKE_OFF: '흔들림: OFF',
+          SHAKE_ON: '흔들림 효과: ON',
+          SHAKE_OFF: '흔들림 효과: OFF',
           HAPTICS_ON: '진동: ON',
           HAPTICS_OFF: '진동: OFF',
           BTN_CLOSE: '닫기',
@@ -246,10 +246,10 @@
           SFX_ON: 'SFX ON',
           SFX_MUTED: 'MUTED',
           LANG_LABEL: 'LANG: ENGLISH',
-          SHAKE_ON: 'SHAKE: ON',
-          SHAKE_OFF: 'SHAKE: OFF',
-          HAPTICS_ON: 'HAPTICS: ON',
-          HAPTICS_OFF: 'HAPTICS: OFF',
+          SHAKE_ON: 'SHAKE EFFECT: ON',
+          SHAKE_OFF: 'SHAKE EFFECT: OFF',
+          HAPTICS_ON: 'VIBRATION: ON',
+          HAPTICS_OFF: 'VIBRATION: OFF',
           BTN_CLOSE: 'CLOSE',
           BTN_RESUME: 'RESUME',
           BTN_RESTART: 'RESTART',
@@ -360,14 +360,12 @@
             getSettingsButtons(audio, settings, lang) {
               const isMuted = audio.muted || audio.volume <= 0.001;
               const shakeOn = settings.screenShake !== false;
-              const hapticsOn = settings.haptics !== false;
               return [
                 { id: 'MUTE', x: 452, y: 252, w: 126, h: 46, label: t(lang, isMuted ? 'SFX_MUTED' : 'SFX_ON'), theme: isMuted ? 'red' : 'green', fontScale: 1.85, showChevrons: false },
                 { id: 'VOL_DOWN', x: 586, y: 252, w: 38, h: 46, label: '-', theme: 'gold', fontScale: 2.2, showChevrons: false },
                 { id: 'VOL_UP', x: 790, y: 252, w: 38, h: 46, label: '+', theme: 'gold', fontScale: 2.2, showChevrons: false },
                 { id: 'LANG', x: 452, y: 312, w: 376, h: 48, label: t(lang, 'LANG_LABEL'), theme: 'gold', fontScale: 2.0, showChevrons: true },
-                { id: 'SHAKE', x: 452, y: 374, w: 182, h: 48, label: t(lang, shakeOn ? 'SHAKE_ON' : 'SHAKE_OFF'), theme: shakeOn ? 'green' : 'red', fontScale: 1.75, showChevrons: false },
-                { id: 'HAPTICS', x: 646, y: 374, w: 182, h: 48, label: t(lang, hapticsOn ? 'HAPTICS_ON' : 'HAPTICS_OFF'), theme: hapticsOn ? 'green' : 'red', fontScale: 1.75, showChevrons: false },
+                { id: 'SHAKE', x: 452, y: 374, w: 376, h: 48, label: t(lang, shakeOn ? 'SHAKE_ON' : 'SHAKE_OFF'), theme: shakeOn ? 'green' : 'red', fontScale: 2.0, showChevrons: true },
                 { id: 'CLOSE', x: 452, y: 450, w: 376, h: 52, label: t(lang, 'BTN_CLOSE'), theme: 'cyan', fontScale: 2.2, showChevrons: true }
               ];
             }
@@ -1318,7 +1316,7 @@
             const pt = this._toLogical(e);
             this.pointer.x = pt.x; this.pointer.y = pt.y;
             if (e.pointerType !== 'mouse') this.clearHover();
-            if (this.cb.onPointerDownUI && this.cb.onPointerDownUI(pt.x, pt.y)) return;
+            if (this.cb.onPointerDownUI && this.cb.onPointerDownUI(pt.x, pt.y, e.pointerId, e.pointerType)) return;
             if (this.cb.canStartAim && !this.cb.canStartAim()) return;
             this.activePointerId = e.pointerId;
             try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1344,6 +1342,7 @@
               this.hoverX = pt.x;
               this.hoverY = pt.y;
             }
+            if (this.cb.onPointerMoveUI) this.cb.onPointerMoveUI(pt.x, pt.y, e.pointerId);
             if (this.cb.onPointerHover) {
               const hp = this.getUiHoverPoint();
               this.cb.onPointerHover(hp.x, hp.y);
@@ -1351,7 +1350,10 @@
             if (this.aim.active && (this.activePointerId === null || e.pointerId === this.activePointerId)) this._updateAim(pt.x, pt.y);
           });
           window.addEventListener('pointerup', (e) => {
+            try { if (this.cb.onUserGesture) this.cb.onUserGesture(); } catch (_) {}
+            const pt = this._toLogical(e);
             if (e.pointerType !== 'mouse') this.clearHover();
+            if (this.cb.onPointerUpUI && this.cb.onPointerUpUI(pt.x, pt.y, e.pointerId)) return;
             if (!this.aim.active) return;
             if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
             const wasValid = this.aim.valid, snap = { ...this.aim };
@@ -1360,10 +1362,14 @@
           });
           window.addEventListener('pointercancel', (e) => {
             if (e.pointerType !== 'mouse') this.clearHover();
+            if (this.cb.onPointerCancelUI) this.cb.onPointerCancelUI(e.pointerId);
             if (this.activePointerId === null || e.pointerId === this.activePointerId) this.cancelAim();
           });
           this.canvas.addEventListener('pointerleave', () => this.clearHover());
-          window.addEventListener('blur', () => this.clearHover());
+          window.addEventListener('blur', () => {
+            this.clearHover();
+            if (this.cb.onPointerCancelUI) this.cb.onPointerCancelUI(null);
+          });
           this.canvas.addEventListener('dblclick', (e) => e.preventDefault());
           window.addEventListener('keydown', (e) => {
             try { if (this.cb.onUserGesture) this.cb.onUserGesture(); } catch (_) {}
@@ -1656,6 +1662,11 @@
           ctx.fillRect(ox - dir * 2, oy - 5, 2, 2); ctx.fillRect(ox, oy - 3, 2, 2);
           ctx.fillRect(ox + dir * 2, oy - 1, 2, 2); ctx.fillRect(ox, oy + 1, 2, 2); ctx.fillRect(ox - dir * 2, oy + 3, 2, 2);
         }
+        _isButtonHighlighted(btnId, rect, snap, blockedBySettings = false) {
+          if (blockedBySettings && snap.settingsOpen) return false;
+          if (snap.pressedButton) return snap.pressedButton.id === btnId && snap.pressedButton.inside;
+          return pointInRect(snap.pointer.x, snap.pointer.y, rect);
+        }
         _drawArcadeButton(ctx, rect, label, { hovered = false, theme = 'cyan', fontScale = 2.3, uiTime = 0, showChevrons = true } = {}) {
           const pal = BUTTON_THEMES[theme] || BUTTON_THEMES.cyan;
           const p = hovered ? 1 : 0, rx = Math.round(rect.x + p), ry = Math.round(rect.y + p), rw = Math.round(rect.w), rh = Math.round(rect.h);
@@ -1840,7 +1851,7 @@
           const isMobile = profile.mode === 'MOBILE', ui = profile.ui;
           const pBtn = ui.topRightPauseBtn;
           this._drawArcadeButton(ctx, pBtn, t(lang, isMobile ? 'TOP_PAUSE_MOBILE' : 'TOP_PAUSE_PC'), {
-            hovered: !snap.settingsOpen && pointInRect(snap.pointer.x, snap.pointer.y, pBtn), theme: pBtn.theme, fontScale: pBtn.fontScale, uiTime, showChevrons: false
+            hovered: this._isButtonHighlighted(pBtn.id, pBtn, snap, true), theme: pBtn.theme, fontScale: pBtn.fontScale, uiTime, showChevrons: false
           });
           const c1 = isMobile ? 92 : 270, c2 = isMobile ? 270 : 640, c3 = isMobile ? 448 : 1010;
           const lY = isMobile ? 64 : 44, vY = isMobile ? 92 : 68, lS = isMobile ? 2.1 : 2.3, vS = isMobile ? 2.6 : 2.8;
@@ -1883,7 +1894,7 @@
         renderMenuScreen(ctx, snap) {
           const { profile, lang, uiTime } = snap, isMobile = profile.mode === 'MOBILE', ui = profile.ui, cx = profile.logicalWidth * 0.5, anim = Math.floor(uiTime * 4) % 2;
           const sBtn = ui.topRightSettingsBtn;
-          this._drawIconButton(ctx, sBtn, HUD_SPRITES.gearIcon, { hovered: !snap.settingsOpen && pointInRect(snap.pointer.x, snap.pointer.y, sBtn), theme: sBtn.theme });
+          this._drawIconButton(ctx, sBtn, HUD_SPRITES.gearIcon, { hovered: this._isButtonHighlighted(sBtn.id, sBtn, snap, true), theme: sBtn.theme });
           const d = snap.saveManager.data;
           const hiText = t(lang, 'MENU_HI_STRIP', { aHi: d.highScores.ARCADE || 0, tHi: d.highScores.TIME_ATTACK || 0, aStg: String(d.bestStage.ARCADE || 1).padStart(2, '0') });
           if (isMobile) {
@@ -1912,13 +1923,13 @@
             drawPixelText(ctx, r.text, ix + 36, ry, isMobile ? 1.9 : 2.1, r.col, 'left', '#000000', 'middle', c.w - 110);
           });
           for (const btn of ui.menuButtons) {
-            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: !snap.settingsOpen && pointInRect(snap.pointer.x, snap.pointer.y, btn), theme: btn.theme, fontScale: isMobile ? 2.45 : 2.25, uiTime, showChevrons: true });
+            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: this._isButtonHighlighted(btn.id, btn, snap, true), theme: btn.theme, fontScale: isMobile ? 2.45 : 2.25, uiTime, showChevrons: true });
           }
         }
         renderStatsScreen(ctx, snap) {
           const { profile, lang, uiTime } = snap, isMobile = profile.mode === 'MOBILE', ui = profile.ui, d = snap.saveManager.data, st = d.stats, cx = profile.logicalWidth * 0.5;
           const sBtn = ui.topRightSettingsBtn;
-          this._drawIconButton(ctx, sBtn, HUD_SPRITES.gearIcon, { hovered: !snap.settingsOpen && pointInRect(snap.pointer.x, snap.pointer.y, sBtn), theme: sBtn.theme });
+          this._drawIconButton(ctx, sBtn, HUD_SPRITES.gearIcon, { hovered: this._isButtonHighlighted(sBtn.id, sBtn, snap, true), theme: sBtn.theme });
           drawPixelText(ctx, t(lang, 'STATS_TITLE'), cx, isMobile ? 88 : 68, isMobile ? 3.5 : 4.2, CONFIG.COLORS.WALL, 'center', '#1c3dff', 'middle');
           const bestStg = Math.max(d.bestStage.ARCADE || 1, d.bestStage.TIME_ATTACK || 1);
           const items = [
@@ -1946,7 +1957,7 @@
               drawPixelText(ctx, val, x + g.colW - 20, y + g.rowH * 0.5, 2.3, col, 'right', '#000000', 'middle', g.colW * 0.42);
             }
           });
-          this._drawArcadeButton(ctx, ui.statsBackBtn, t(lang, ui.statsBackBtn.labelKey), { hovered: !snap.settingsOpen && pointInRect(snap.pointer.x, snap.pointer.y, ui.statsBackBtn), theme: ui.statsBackBtn.theme, fontScale: isMobile ? 2.4 : 2.3, uiTime, showChevrons: true });
+          this._drawArcadeButton(ctx, ui.statsBackBtn, t(lang, ui.statsBackBtn.labelKey), { hovered: this._isButtonHighlighted(ui.statsBackBtn.id, ui.statsBackBtn, snap, true), theme: ui.statsBackBtn.theme, fontScale: isMobile ? 2.4 : 2.3, uiTime, showChevrons: true });
         }
         _drawModalFrame(ctx, profile, m, titleText, isMobile) {
           ctx.fillStyle = 'rgba(0, 0, 0, 0.82)'; ctx.fillRect(0, 0, profile.logicalWidth, profile.logicalHeight);
@@ -1966,7 +1977,7 @@
           ctx.save();
           this._drawModalFrame(ctx, profile, ui.settingsModal, t(lang, 'SETTINGS_TITLE'), isMobile);
           for (const b of ui.getSettingsButtons(snap.audio, snap.saveManager.data.settings, lang)) {
-            this._drawArcadeButton(ctx, b, b.label, { hovered: pointInRect(snap.pointer.x, snap.pointer.y, b), theme: b.theme, fontScale: b.fontScale, uiTime, showChevrons: Boolean(b.showChevrons) });
+            this._drawArcadeButton(ctx, b, b.label, { hovered: this._isButtonHighlighted(b.id, b, snap, false), theme: b.theme, fontScale: b.fontScale, uiTime, showChevrons: Boolean(b.showChevrons) });
           }
           this._drawVolumeMeter(ctx, ui.settingsVolumeMeter, snap.audio, lang, isMobile);
           ctx.restore();
@@ -1976,7 +1987,7 @@
           ctx.save();
           this._drawModalFrame(ctx, profile, m, t(lang, 'PAUSE_TITLE'), isMobile);
           for (const btn of ui.pauseButtons) {
-            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: pointInRect(snap.pointer.x, snap.pointer.y, btn), theme: btn.theme, fontScale: isMobile ? 2.4 : 2.2, uiTime, showChevrons: true });
+            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: this._isButtonHighlighted(btn.id, btn, snap, false), theme: btn.theme, fontScale: isMobile ? 2.4 : 2.2, uiTime, showChevrons: true });
           }
           ctx.restore();
         }
@@ -2004,7 +2015,7 @@
             drawPixelText(ctx, v, r, ry, 2.0, col, 'right', '#000000', 'middle', 240);
           });
           for (const btn of ui.gameOverButtons) {
-            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: pointInRect(snap.pointer.x, snap.pointer.y, btn), theme: btn.theme, fontScale: isMobile ? 2.4 : 2.2, uiTime, showChevrons: true });
+            this._drawArcadeButton(ctx, btn, t(lang, btn.labelKey), { hovered: this._isButtonHighlighted(btn.id, btn, snap, false), theme: btn.theme, fontScale: isMobile ? 2.4 : 2.2, uiTime, showChevrons: true });
           }
         }
         renderCRTScanlines(ctx, profile) {
@@ -2033,6 +2044,7 @@
           this.mode = GAME_MODES.ARCADE;
           this.settingsOpen = false;
           this.uiInputLockUntil = 0;
+          this.pressedButton = null;
 
           this.saveManager = new SaveManager();
           this.audio = new AudioManager(this.saveManager);
@@ -2058,7 +2070,10 @@
           this.input = new Input(this.canvas, () => this.profile, {
             onUserGesture: () => this.audio.unlock(),
             onNeedResize: () => this.resizeCanvas(),
-            onPointerDownUI: (lx, ly) => this._handlePointerDownUI(lx, ly),
+            onPointerDownUI: (lx, ly, pid) => this._handlePointerDownUI(lx, ly, pid),
+            onPointerMoveUI: (lx, ly, pid) => this._handlePointerMoveUI(lx, ly, pid),
+            onPointerUpUI: (lx, ly, pid) => this._handlePointerUpUI(lx, ly, pid),
+            onPointerCancelUI: (pid) => this._handlePointerCancelUI(pid),
             onPointerHover: (lx, ly) => this._handlePointerHover(lx, ly),
             canStartAim: () => this._canStartAim(),
             onAimUpdate: (aim) => { if (aim.valid) this.player.angle = Math.atan2(aim.dirY, aim.dirX); },
@@ -2107,22 +2122,158 @@
         get currentHiScore() { return this.saveManager.data.highScores[this.mode] || 0; }
 
         _onUiLayerTransition(x = -9999, y = -9999) {
-          this.uiInputLockUntil = performance.now() + 160;
+          this.uiInputLockUntil = performance.now() + 140;
+          this.pressedButton = null;
           if (this.input) this.input.suppressHoverAt(x, y);
           this.canvas.style.cursor = this.state === GAME_STATES.PLAYING && !this.settingsOpen ? 'crosshair' : 'default';
         }
-        _handleAutoPause() {
-          this.input.cancelAim();
+        _getActiveUiLayer() {
+          return this.settingsOpen ? 'SETTINGS' : this.state;
+        }
+        _hitTestActiveUi(lx, ly) {
+          const ui = this.profile.ui;
+          if (this.settingsOpen) {
+            if (this.state === GAME_STATES.PAUSED && pointInRect(lx, ly, ui.topRightPauseBtn)) {
+              return { id: 'SETTINGS_CLOSE', rect: ui.topRightPauseBtn };
+            }
+            for (const b of ui.getSettingsButtons(this.audio, this.saveManager.data.settings, this.lang)) {
+              if (pointInRect(lx, ly, b)) return { id: b.id, rect: b };
+            }
+            if (!pointInRect(lx, ly, ui.settingsModal)) {
+              return { id: 'SETTINGS_BACKDROP', rect: ui.settingsModal };
+            }
+            return null;
+          }
+
+          if (this.state === GAME_STATES.MENU) {
+            if (pointInRect(lx, ly, ui.topRightSettingsBtn)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
+            for (const btn of ui.menuButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            return null;
+          }
+          if (this.state === GAME_STATES.STATS) {
+            if (pointInRect(lx, ly, ui.topRightSettingsBtn)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
+            if (pointInRect(lx, ly, ui.statsBackBtn)) return { id: ui.statsBackBtn.id, rect: ui.statsBackBtn };
+            return null;
+          }
           if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.STAGE_CLEAR) {
-            this.resumeState = this.state;
-            this.state = GAME_STATES.PAUSED;
-            this.settingsOpen = false;
-            this._onUiLayerTransition();
+            if (pointInRect(lx, ly, ui.topRightPauseBtn)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
+            return null;
+          }
+          if (this.state === GAME_STATES.PAUSED) {
+            if (pointInRect(lx, ly, ui.topRightPauseBtn)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
+            for (const btn of ui.pauseButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            return null;
+          }
+          if (this.state === GAME_STATES.GAME_OVER && this.gameOverCooldown <= 0) {
+            for (const btn of ui.gameOverButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            return null;
+          }
+          return null;
+        }
+        _handlePointerDownUI(lx, ly, pointerId) {
+          if (performance.now() < this.uiInputLockUntil) return true;
+          const hit = this._hitTestActiveUi(lx, ly);
+          if (hit) {
+            this.pressedButton = {
+              id: hit.id,
+              rect: hit.rect,
+              pointerId,
+              layer: this._getActiveUiLayer(),
+              inside: true
+            };
+            return true;
+          }
+          if (this.settingsOpen || this.state !== GAME_STATES.PLAYING) return true;
+          return false;
+        }
+        _handlePointerMoveUI(lx, ly, pointerId) {
+          if (!this.pressedButton || this.pressedButton.pointerId !== pointerId) return;
+          if (this.pressedButton.id === 'SETTINGS_BACKDROP') {
+            this.pressedButton.inside = !pointInRect(lx, ly, this.pressedButton.rect);
+          } else {
+            this.pressedButton.inside = pointInRect(lx, ly, this.pressedButton.rect);
+          }
+        }
+        _handlePointerUpUI(lx, ly, pointerId) {
+          if (!this.pressedButton || this.pressedButton.pointerId !== pointerId) return false;
+          const pb = this.pressedButton;
+          this.pressedButton = null;
+          const stillInside = pb.id === 'SETTINGS_BACKDROP'
+            ? !pointInRect(lx, ly, pb.rect)
+            : pointInRect(lx, ly, pb.rect);
+          if (!stillInside || pb.layer !== this._getActiveUiLayer()) return true;
+          this._executeUiButtonAction(pb.id, lx, ly);
+          return true;
+        }
+        _handlePointerCancelUI(pointerId) {
+          if (!this.pressedButton) return;
+          if (pointerId === null || this.pressedButton.pointerId === pointerId) {
+            this.pressedButton = null;
+          }
+        }
+        _executeUiButtonAction(id, lx, ly) {
+          if (this.settingsOpen) {
+            if (id === 'MUTE') { this.audio.toggleMute(); Haptics.pulse(10); }
+            else if (id === 'VOL_DOWN') { this.audio.adjustVolume(-0.1); Haptics.pulse(10); }
+            else if (id === 'VOL_UP') { this.audio.adjustVolume(0.1); Haptics.pulse(10); }
+            else if (id === 'LANG') { this.saveManager.toggleLanguage(); this.audio.buttonClick(); Haptics.pulse(10); }
+            else if (id === 'SHAKE') { this._toggleScreenShake(); }
+            else if (id === 'HAPTICS') { this._toggleHaptics(); }
+            else if (id === 'CLOSE' || id === 'SETTINGS_CLOSE' || id === 'SETTINGS_BACKDROP') {
+              this.settingsOpen = false;
+              this._onUiLayerTransition(lx, ly);
+              this.audio.buttonClick();
+              Haptics.pulse(10);
+            }
+            return;
+          }
+
+          if (id === 'PAUSE') { this.togglePause(lx, ly); Haptics.pulse(10); return; }
+
+          if (this.state === GAME_STATES.MENU) {
+            Haptics.pulse(12);
+            if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            else if (id === 'ARCADE') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.ARCADE); }
+            else if (id === 'TIME_ATTACK') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.TIME_ATTACK); }
+            else if (id === 'STATS') { this.state = GAME_STATES.STATS; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            return;
+          }
+
+          if (this.state === GAME_STATES.PAUSED) {
+            Haptics.pulse(10);
+            if (id === 'RESUME') this.togglePause(lx, ly);
+            else if (id === 'RESTART') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
+            else if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            else if (id === 'MENU') { this.settingsOpen = false; this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            return;
+          }
+
+          if (this.state === GAME_STATES.GAME_OVER) {
+            Haptics.pulse(12);
+            if (id === 'RETRY') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
+            else if (id === 'MENU') { this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            return;
+          }
+
+          if (this.state === GAME_STATES.STATS) {
+            Haptics.pulse(10);
+            if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+            else if (id === 'MENU') { this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
+          }
+        }
+        _handleAutoPause() {
+          if (this.input) this.input.cancelAim();
+          this.pressedButton = null;
+          if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.STAGE_CLEAR) {
             if (this.playTimeAccum > 0) {
               this.saveManager.data.stats.totalPlayTime += this.playTimeAccum;
               this.playTimeAccum = 0;
               this.saveManager.save();
             }
+            this.resumeState = this.state;
+            this.state = GAME_STATES.PAUSED;
+            this.settingsOpen = false;
+            this._onUiLayerTransition();
           }
         }
         _handleWindowReturn() {
@@ -2202,111 +2353,6 @@
           Haptics.userEnabled = enabled;
           this.audio.buttonClick();
           if (enabled) Haptics.pulse(16);
-        }
-        _handlePointerDownUI(lx, ly) {
-          if (performance.now() < this.uiInputLockUntil) return true;
-          if (this.settingsOpen) return this._handleSettingsModalPointerDown(lx, ly);
-
-          const ui = this.profile.ui;
-          if ((this.state === GAME_STATES.MENU || this.state === GAME_STATES.STATS) && pointInRect(lx, ly, ui.topRightSettingsBtn)) {
-            this.settingsOpen = true;
-            this._onUiLayerTransition(lx, ly);
-            this.audio.buttonClick();
-            Haptics.pulse(10);
-            return true;
-          }
-          if ((this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.STAGE_CLEAR || this.state === GAME_STATES.PAUSED) && pointInRect(lx, ly, ui.topRightPauseBtn)) {
-            this.togglePause(lx, ly);
-            Haptics.pulse(10);
-            return true;
-          }
-          return this._handleStatePointerDown(lx, ly);
-        }
-        _handleSettingsModalPointerDown(lx, ly) {
-          const ui = this.profile.ui;
-          if (this.state === GAME_STATES.PAUSED && pointInRect(lx, ly, ui.topRightPauseBtn)) {
-            this.settingsOpen = false;
-            this._onUiLayerTransition(lx, ly);
-            this.audio.buttonClick();
-            Haptics.pulse(10);
-            return true;
-          }
-          for (const b of ui.getSettingsButtons(this.audio, this.saveManager.data.settings, this.lang)) {
-            if (!pointInRect(lx, ly, b)) continue;
-            if (b.id === 'MUTE') { this.audio.toggleMute(); Haptics.pulse(10); }
-            else if (b.id === 'VOL_DOWN') { this.audio.adjustVolume(-0.1); Haptics.pulse(10); }
-            else if (b.id === 'VOL_UP') { this.audio.adjustVolume(0.1); Haptics.pulse(10); }
-            else if (b.id === 'LANG') { this.saveManager.toggleLanguage(); this.audio.buttonClick(); Haptics.pulse(10); }
-            else if (b.id === 'SHAKE') { this._toggleScreenShake(); }
-            else if (b.id === 'HAPTICS') { this._toggleHaptics(); }
-            else if (b.id === 'CLOSE') {
-              this.settingsOpen = false;
-              this._onUiLayerTransition(lx, ly);
-              this.audio.buttonClick();
-              Haptics.pulse(10);
-            }
-            return true;
-          }
-          if (!pointInRect(lx, ly, ui.settingsModal)) {
-            this.settingsOpen = false;
-            this._onUiLayerTransition(lx, ly);
-            this.audio.buttonClick();
-          }
-          return true;
-        }
-        _handleStatePointerDown(lx, ly) {
-          const ui = this.profile.ui;
-
-          if (this.state === GAME_STATES.MENU) {
-            for (const btn of ui.menuButtons) {
-              if (!pointInRect(lx, ly, btn)) continue;
-              Haptics.pulse(12);
-              if (btn.id === 'ARCADE') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.ARCADE); }
-              else if (btn.id === 'TIME_ATTACK') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.TIME_ATTACK); }
-              else if (btn.id === 'STATS') { this.state = GAME_STATES.STATS; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
-              return true;
-            }
-            return true;
-          }
-
-          if (this.state === GAME_STATES.PAUSED) {
-            for (const btn of ui.pauseButtons) {
-              if (!pointInRect(lx, ly, btn)) continue;
-              Haptics.pulse(10);
-              if (btn.id === 'RESUME') this.togglePause(lx, ly);
-              else if (btn.id === 'RESTART') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
-              else if (btn.id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
-              else if (btn.id === 'MENU') { this.settingsOpen = false; this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
-              return true;
-            }
-            return true;
-          }
-
-          if (this.state === GAME_STATES.GAME_OVER) {
-            if (this.gameOverCooldown > 0) return true;
-            for (const btn of ui.gameOverButtons) {
-              if (!pointInRect(lx, ly, btn)) continue;
-              Haptics.pulse(12);
-              if (btn.id === 'RETRY') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
-              else if (btn.id === 'MENU') { this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
-              return true;
-            }
-            return true;
-          }
-
-          if (this.state === GAME_STATES.STATS) {
-            if (pointInRect(lx, ly, ui.statsBackBtn)) {
-              this.state = GAME_STATES.MENU;
-              this._onUiLayerTransition(lx, ly);
-              this.audio.buttonClick();
-              Haptics.pulse(10);
-              return true;
-            }
-            return true;
-          }
-
-          if (this.state === GAME_STATES.STAGE_CLEAR) return true;
-          return false;
         }
         _handleEscape() {
           if (this.settingsOpen) { this.settingsOpen = false; this._onUiLayerTransition(); this.audio.buttonClick(); return; }
@@ -2646,7 +2692,7 @@
               turnsLeft: this.turnsLeft, turnWarnFlash: this.turnWarnFlash, turnBonusFlash: this.turnBonusFlash,
               enemyCount: this.enemies.length, timeLeft: this.timeLeft, aim: this.input.aim,
               gameOverTitleKey: this.gameOverTitleKey, gameOverDescKey: this.gameOverDescKey, gameOverDescParams: this.gameOverDescParams,
-              saveManager: this.saveManager, pointer: this.input.getUiHoverPoint(), audio: this.audio, lang: this.lang, settingsOpen: this.settingsOpen
+              saveManager: this.saveManager, pointer: this.input.getUiHoverPoint(), pressedButton: this.pressedButton, audio: this.audio, lang: this.lang, settingsOpen: this.settingsOpen
             };
 
             this.hud.renderBackground(ctx, this.uiTime, this.profile);
