@@ -384,7 +384,7 @@
           },
           ui: {
             topRightSettingsBtn: { id: 'SETTINGS', x: 474, y: 12, w: 48, h: 44, theme: 'gold' },
-            topRightPauseBtn: { id: 'PAUSE', x: 416, y: 8, w: 108, h: 32, theme: 'cyan', fontScale: 1.6 },
+            topRightPauseBtn: { id: 'PAUSE', x: 406, y: 6, w: 118, h: 38, theme: 'cyan', fontScale: 1.65 },
             thumbPad: { x: 24, y: 862, w: 492, h: 82 },
             menuTargetCard: { x: 30, y: 266, w: 480, h: 244 },
             menuButtons: [
@@ -545,7 +545,7 @@
       };
 
       // ======================================================================
-      // 4. SAFE STORAGE, HAPTICS & SAVE MANAGER (v4)
+      // 4. SAFE STORAGE, HAPTICS (iOS Safari Switch + Android Vibrate) & SAVE MANAGER
       // ======================================================================
       const SafeStorage = (() => {
         const mem = {};
@@ -567,66 +567,53 @@
       const Haptics = {
         deviceEnabled: false,
         userEnabled: true,
-        _iosInput: null,
-        _iosLabel: null,
-        _timers: [],
-        _lastTickAt: 0,
-        _ensureIOSDom() {
-          if (this._iosInput && this._iosLabel) return true;
+        _switchInput: null,
+        _switchLabel: null,
+        _pendingIOS: false,
+        _lastTriggerMs: 0,
+        ensureIOSSwitch() {
+          if (this._switchInput && this._switchLabel) return true;
           if (typeof document === 'undefined' || !document.body) return false;
           try {
-            const hiddenStyle =
-              'position: fixed; top: 0; left: 0; width: 1px; height: 1px; ' +
-              'opacity: 0.001; pointer-events: none; z-index: -1; margin: 0; ' +
-              'padding: 0; border: 0; overflow: hidden;';
+            const wrapper = document.createElement('div');
+            wrapper.setAttribute('aria-hidden', 'true');
+            wrapper.style.cssText =
+              'position: fixed; left: 0; top: 0; width: 2px; height: 2px; ' +
+              'opacity: 0.001; overflow: hidden; pointer-events: none; z-index: -1;';
 
             const input = document.createElement('input');
             input.type = 'checkbox';
-            input.setAttribute('switch', '');
             input.id = 'ios-haptic-switch';
-            input.setAttribute('aria-hidden', 'true');
+            input.setAttribute('switch', '');
             input.tabIndex = -1;
-            input.style.cssText = hiddenStyle;
-            input.addEventListener('click', (e) => {
-              e.stopPropagation();
-            });
 
             const label = document.createElement('label');
-            label.htmlFor = 'ios-haptic-switch';
-            label.setAttribute('aria-hidden', 'true');
-            label.style.cssText = hiddenStyle;
-            label.addEventListener('click', (e) => {
-              e.stopPropagation();
-            });
+            label.setAttribute('for', 'ios-haptic-switch');
 
-            document.body.appendChild(input);
-            document.body.appendChild(label);
-            this._iosInput = input;
-            this._iosLabel = label;
+            const stopBubble = (e) => { e.stopPropagation(); };
+            input.addEventListener('click', stopBubble);
+            label.addEventListener('click', stopBubble);
+
+            wrapper.appendChild(input);
+            wrapper.appendChild(label);
+            document.body.appendChild(wrapper);
+            this._switchInput = input;
+            this._switchLabel = label;
             return true;
           } catch (_) {
             return false;
           }
         },
-        clear() {
-          for (let i = 0; i < this._timers.length; i++) {
-            clearTimeout(this._timers[i]);
-          }
-          this._timers = [];
-        },
-        _triggerIOSTick() {
-          if (!this._ensureIOSDom()) return;
-          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          if (now - this._lastTickAt < 40) return;
-          this._lastTickAt = now;
+        _fireIOSSwitch() {
           try {
-            this._iosLabel.click();
-            if (document.activeElement === this._iosInput && typeof this._iosInput.blur === 'function') {
-              this._iosInput.blur();
-            }
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (now - this._lastTriggerMs < 35) return;
+            if (!this.ensureIOSSwitch()) return;
+            this._lastTriggerMs = now;
+            this._switchLabel.click();
           } catch (_) {}
         },
-        pulse(pattern) {
+        pulse(pattern, fromUserGesture = false) {
           if (!this.deviceEnabled || !this.userEnabled) return;
           try {
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -634,38 +621,15 @@
               return;
             }
           } catch (_) {}
-
-          if (!IS_IOS && !this.deviceEnabled) return;
-          this.clear();
-
-          if (Array.isArray(pattern)) {
-            let delay = 0;
-            let lastScheduled = -Infinity;
-            for (let i = 0; i < pattern.length; i += 2) {
-              const dur = Number(pattern[i]) || 0;
-              const pause = Number(pattern[i + 1]) || 0;
-              if (dur > 0) {
-                const fireAt = lastScheduled < 0 ? delay : Math.max(delay, lastScheduled + 45);
-                lastScheduled = fireAt;
-                if (fireAt <= 0) {
-                  this._triggerIOSTick();
-                } else {
-                  const id = setTimeout(() => {
-                    if (this.deviceEnabled && this.userEnabled) this._triggerIOSTick();
-                  }, fireAt);
-                  this._timers.push(id);
-                }
-              }
-              delay += Math.max(0, dur) + Math.max(0, pause);
-            }
-          } else if (typeof pattern === 'number' && pattern > 0) {
-            this._triggerIOSTick();
-            if (pattern >= 35) {
-              const id = setTimeout(() => {
-                if (this.deviceEnabled && this.userEnabled) this._triggerIOSTick();
-              }, 55);
-              this._timers.push(id);
-            }
+          if (IS_IOS && fromUserGesture) {
+            this._fireIOSSwitch();
+            this._pendingIOS = true;
+          }
+        },
+        flushIOSOnTouchEnd() {
+          if (IS_IOS && this.deviceEnabled && this.userEnabled && this._pendingIOS) {
+            this._pendingIOS = false;
+            this._fireIOSSwitch();
           }
         }
       };
@@ -785,6 +749,7 @@
       const randRange = (min, max) => min + Math.random() * (max - min);
       const snapArcadeAngle = (rad) => Math.round(rad / ((Math.PI * 2) / 24)) * ((Math.PI * 2) / 24);
       const pointInRect = (px, py, r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+      const pointInRectSlop = (px, py, r, slop = 0) => px >= r.x - slop && px <= r.x + r.w + slop && py >= r.y - slop && py <= r.y + r.h + slop;
 
       function formatHHMMSS(sec) {
         const s = Math.max(0, Math.floor(sec || 0));
@@ -1313,7 +1278,7 @@
       }
 
       // ======================================================================
-      // 8. CAMERA & INPUT (Hover Suppression + Multi-Touch Lock)
+      // 8. CAMERA & INPUT (Hover Suppression + Stuck-Pointer Guard)
       // ======================================================================
       class Camera {
         constructor() { this.enabled = true; this.reset(); }
@@ -1403,8 +1368,11 @@
         _bind() {
           this.canvas.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse' && e.button !== 0) return;
-            if (this.aim.active && this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
-            e.preventDefault();
+            if (this.aim.active && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+              if (!e.isPrimary) return;
+              this.cancelAim();
+            }
+            if (e.pointerType === 'mouse') e.preventDefault();
             try { if (this.cb.onUserGesture) this.cb.onUserGesture(); } catch (_) {}
             const pt = this._toLogical(e);
             this.pointer.x = pt.x; this.pointer.y = pt.y;
@@ -1415,6 +1383,11 @@
             try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
             this.aim.active = true; this.aim.valid = false;
             this.aim.startX = pt.x; this.aim.startY = pt.y; this.aim.currX = pt.x; this.aim.currY = pt.y;
+          });
+          this.canvas.addEventListener('lostpointercapture', (e) => {
+            if (this.activePointerId !== null && e.pointerId === this.activePointerId) {
+              this.cancelAim();
+            }
           });
           window.addEventListener('pointermove', (e) => {
             const pt = this._toLogical(e);
@@ -2163,7 +2136,7 @@
           this.input = new Input(this.canvas, () => this.profile, {
             onUserGesture: () => this.audio.unlock(),
             onNeedResize: () => this.resizeCanvas(),
-            onPointerDownUI: (lx, ly, pid) => this._handlePointerDownUI(lx, ly, pid),
+            onPointerDownUI: (lx, ly, pid, ptype) => this._handlePointerDownUI(lx, ly, pid, ptype),
             onPointerMoveUI: (lx, ly, pid) => this._handlePointerMoveUI(lx, ly, pid),
             onPointerUpUI: (lx, ly, pid) => this._handlePointerUpUI(lx, ly, pid),
             onPointerCancelUI: (pid) => this._handlePointerCancelUI(pid),
@@ -2215,7 +2188,7 @@
         get currentHiScore() { return this.saveManager.data.highScores[this.mode] || 0; }
 
         _onUiLayerTransition(x = -9999, y = -9999) {
-          this.uiInputLockUntil = performance.now() + 140;
+          this.uiInputLockUntil = performance.now() + 50;
           this.pressedButton = null;
           if (this.input) this.input.suppressHoverAt(x, y);
           this.canvas.style.cursor = this.state === GAME_STATES.PLAYING && !this.settingsOpen ? 'crosshair' : 'default';
@@ -2223,14 +2196,17 @@
         _getActiveUiLayer() {
           return this.settingsOpen ? 'SETTINGS' : this.state;
         }
-        _hitTestActiveUi(lx, ly) {
+        _hitTestActiveUi(lx, ly, slop = 0) {
           const ui = this.profile.ui;
+          const smallSlop = slop + 6;
+
           if (this.settingsOpen) {
-            if (this.state === GAME_STATES.PAUSED && pointInRect(lx, ly, ui.topRightPauseBtn)) {
+            if (this.state === GAME_STATES.PAUSED && pointInRectSlop(lx, ly, ui.topRightPauseBtn, smallSlop)) {
               return { id: 'SETTINGS_CLOSE', rect: ui.topRightPauseBtn };
             }
             for (const b of ui.getSettingsButtons(this.audio, this.saveManager.data.settings, this.lang)) {
-              if (pointInRect(lx, ly, b)) return { id: b.id, rect: b };
+              const s = (b.id === 'VOL_DOWN' || b.id === 'VOL_UP') ? smallSlop : slop;
+              if (pointInRectSlop(lx, ly, b, s)) return { id: b.id, rect: b };
             }
             if (!pointInRect(lx, ly, ui.settingsModal)) {
               return { id: 'SETTINGS_BACKDROP', rect: ui.settingsModal };
@@ -2239,38 +2215,41 @@
           }
 
           if (this.state === GAME_STATES.MENU) {
-            if (pointInRect(lx, ly, ui.topRightSettingsBtn)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
-            for (const btn of ui.menuButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            if (pointInRectSlop(lx, ly, ui.topRightSettingsBtn, smallSlop)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
+            for (const btn of ui.menuButtons) if (pointInRectSlop(lx, ly, btn, slop)) return { id: btn.id, rect: btn };
             return null;
           }
           if (this.state === GAME_STATES.STATS) {
-            if (pointInRect(lx, ly, ui.topRightSettingsBtn)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
-            if (pointInRect(lx, ly, ui.statsBackBtn)) return { id: ui.statsBackBtn.id, rect: ui.statsBackBtn };
+            if (pointInRectSlop(lx, ly, ui.topRightSettingsBtn, smallSlop)) return { id: 'SETTINGS', rect: ui.topRightSettingsBtn };
+            if (pointInRectSlop(lx, ly, ui.statsBackBtn, slop)) return { id: ui.statsBackBtn.id, rect: ui.statsBackBtn };
             return null;
           }
           if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.STAGE_CLEAR) {
-            if (pointInRect(lx, ly, ui.topRightPauseBtn)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
+            if (pointInRectSlop(lx, ly, ui.topRightPauseBtn, smallSlop)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
             return null;
           }
           if (this.state === GAME_STATES.PAUSED) {
-            if (pointInRect(lx, ly, ui.topRightPauseBtn)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
-            for (const btn of ui.pauseButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            if (pointInRectSlop(lx, ly, ui.topRightPauseBtn, smallSlop)) return { id: 'PAUSE', rect: ui.topRightPauseBtn };
+            for (const btn of ui.pauseButtons) if (pointInRectSlop(lx, ly, btn, slop)) return { id: btn.id, rect: btn };
             return null;
           }
           if (this.state === GAME_STATES.GAME_OVER && this.gameOverCooldown <= 0) {
-            for (const btn of ui.gameOverButtons) if (pointInRect(lx, ly, btn)) return { id: btn.id, rect: btn };
+            for (const btn of ui.gameOverButtons) if (pointInRectSlop(lx, ly, btn, slop)) return { id: btn.id, rect: btn };
             return null;
           }
           return null;
         }
-        _handlePointerDownUI(lx, ly, pointerId) {
+        _handlePointerDownUI(lx, ly, pointerId, pointerType = 'mouse') {
           if (performance.now() < this.uiInputLockUntil) return true;
-          const hit = this._hitTestActiveUi(lx, ly);
+          this.pressedButton = null;
+          const hitSlop = pointerType === 'mouse' ? 2 : 8;
+          const hit = this._hitTestActiveUi(lx, ly, hitSlop);
           if (hit) {
             this.pressedButton = {
               id: hit.id,
               rect: hit.rect,
               pointerId,
+              pointerType,
               layer: this._getActiveUiLayer(),
               inside: true
             };
@@ -2281,19 +2260,22 @@
         }
         _handlePointerMoveUI(lx, ly, pointerId) {
           if (!this.pressedButton || this.pressedButton.pointerId !== pointerId) return;
-          if (this.pressedButton.id === 'SETTINGS_BACKDROP') {
-            this.pressedButton.inside = !pointInRect(lx, ly, this.pressedButton.rect);
+          const pb = this.pressedButton;
+          const releaseSlop = pb.pointerType === 'mouse' ? 10 : 20;
+          if (pb.id === 'SETTINGS_BACKDROP') {
+            pb.inside = !pointInRect(lx, ly, pb.rect);
           } else {
-            this.pressedButton.inside = pointInRect(lx, ly, this.pressedButton.rect);
+            pb.inside = pointInRectSlop(lx, ly, pb.rect, releaseSlop);
           }
         }
         _handlePointerUpUI(lx, ly, pointerId) {
           if (!this.pressedButton || this.pressedButton.pointerId !== pointerId) return false;
           const pb = this.pressedButton;
           this.pressedButton = null;
+          const releaseSlop = pb.pointerType === 'mouse' ? 10 : 20;
           const stillInside = pb.id === 'SETTINGS_BACKDROP'
             ? !pointInRect(lx, ly, pb.rect)
-            : pointInRect(lx, ly, pb.rect);
+            : pointInRectSlop(lx, ly, pb.rect, releaseSlop);
           if (!stillInside || pb.layer !== this._getActiveUiLayer()) return true;
           this._executeUiButtonAction(pb.id, lx, ly);
           return true;
@@ -2306,25 +2288,25 @@
         }
         _executeUiButtonAction(id, lx, ly) {
           if (this.settingsOpen) {
-            if (id === 'MUTE') { this.audio.toggleMute(); Haptics.pulse(10); }
-            else if (id === 'VOL_DOWN') { this.audio.adjustVolume(-0.1); Haptics.pulse(10); }
-            else if (id === 'VOL_UP') { this.audio.adjustVolume(0.1); Haptics.pulse(10); }
-            else if (id === 'LANG') { this.saveManager.toggleLanguage(); this.audio.buttonClick(); Haptics.pulse(10); }
+            if (id === 'MUTE') { this.audio.toggleMute(); Haptics.pulse(10, true); }
+            else if (id === 'VOL_DOWN') { this.audio.adjustVolume(-0.1); Haptics.pulse(10, true); }
+            else if (id === 'VOL_UP') { this.audio.adjustVolume(0.1); Haptics.pulse(10, true); }
+            else if (id === 'LANG') { this.saveManager.toggleLanguage(); this.audio.buttonClick(); Haptics.pulse(10, true); }
             else if (id === 'SHAKE') { this._toggleScreenShake(); }
             else if (id === 'HAPTICS') { this._toggleHaptics(); }
             else if (id === 'CLOSE' || id === 'SETTINGS_CLOSE' || id === 'SETTINGS_BACKDROP') {
               this.settingsOpen = false;
               this._onUiLayerTransition(lx, ly);
               this.audio.buttonClick();
-              Haptics.pulse(10);
+              Haptics.pulse(10, true);
             }
             return;
           }
 
-          if (id === 'PAUSE') { this.togglePause(lx, ly); Haptics.pulse(10); return; }
+          if (id === 'PAUSE') { this.togglePause(lx, ly); Haptics.pulse(10, true); return; }
 
           if (this.state === GAME_STATES.MENU) {
-            Haptics.pulse(12);
+            Haptics.pulse(12, true);
             if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
             else if (id === 'ARCADE') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.ARCADE); }
             else if (id === 'TIME_ATTACK') { this._onUiLayerTransition(lx, ly); this.startNewRun(GAME_MODES.TIME_ATTACK); }
@@ -2333,7 +2315,7 @@
           }
 
           if (this.state === GAME_STATES.PAUSED) {
-            Haptics.pulse(10);
+            Haptics.pulse(10, true);
             if (id === 'RESUME') this.togglePause(lx, ly);
             else if (id === 'RESTART') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
             else if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
@@ -2342,14 +2324,14 @@
           }
 
           if (this.state === GAME_STATES.GAME_OVER) {
-            Haptics.pulse(12);
+            Haptics.pulse(12, true);
             if (id === 'RETRY') { this._onUiLayerTransition(lx, ly); this.startNewRun(this.mode); }
             else if (id === 'MENU') { this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
             return;
           }
 
           if (this.state === GAME_STATES.STATS) {
-            Haptics.pulse(10);
+            Haptics.pulse(10, true);
             if (id === 'SETTINGS') { this.settingsOpen = true; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
             else if (id === 'MENU') { this.state = GAME_STATES.MENU; this._onUiLayerTransition(lx, ly); this.audio.buttonClick(); }
           }
@@ -2419,7 +2401,7 @@
             this.enemies = [];
             this.state = GAME_STATES.PLAYING;
             this._onUiLayerTransition();
-            this.audio.menuStart(); Haptics.pulse(14);
+            this.audio.menuStart(); Haptics.pulse(14, true);
             this._spawnStage(this.stage);
           } catch (err) {
             renderDebugError(this.canvas, 'START ERROR: ' + (err && err.message ? err.message : String(err)));
@@ -2439,14 +2421,13 @@
           this.camera.enabled = enabled;
           if (!enabled) this.camera.clearShake();
           this.audio.buttonClick();
-          Haptics.pulse(10);
+          Haptics.pulse(10, true);
         }
         _toggleHaptics() {
           const enabled = this.saveManager.toggleHaptics();
           Haptics.userEnabled = enabled;
-          if (!enabled) Haptics.clear();
           this.audio.buttonClick();
-          if (enabled) Haptics.pulse(16);
+          if (enabled) Haptics.pulse(16, true);
         }
         _handleEscape() {
           if (this.settingsOpen) { this.settingsOpen = false; this._onUiLayerTransition(); this.audio.buttonClick(); return; }
@@ -2491,7 +2472,7 @@
           this.player.launch(aim.dirX, aim.dirY, aim.launchSpeed);
           this.particles.spawnLaunchBurst(this.player.x, this.player.y, this.player.angle);
           this.camera.triggerShake(2.6 + aim.powerRatio * 2.6, 0.1);
-          this.audio.launch(aim.powerRatio); Haptics.pulse(12);
+          this.audio.launch(aim.powerRatio); Haptics.pulse(12, true);
         }
         _loop(now) {
           try {
@@ -2849,7 +2830,7 @@
           ctx.fillRect(0, 0, canvas.width || 320, canvas.height || 180);
           ctx.fillStyle = '#ff3b5c';
           ctx.font = 'bold 14px monospace';
-          ctx.fillText(String(msg).slice(0, 120), 12, 32);
+          ctx.fillText(String(msg).slice(0, 140), 12, 32);
         } catch (_) {}
       }
 
@@ -2892,14 +2873,16 @@
           booted = true;
           setupIOSPWAMetadata();
           setupIOSGestureGuards();
+          window.addEventListener('touchend', () => Haptics.flushIOSOnTouchEnd(), { capture: true, passive: true });
           new Game(canvas).start();
         } catch (err) {
           renderDebugError(canvas, 'BOOT ERROR: ' + (err && err.message ? err.message : String(err)));
         }
       }
 
-      window.onerror = function (msg) {
-        renderDebugError(document.getElementById('gameCanvas'), 'ERROR: ' + String(msg));
+      window.onerror = function (msg, _src, line, col) {
+        const loc = line ? ` (L${line}:${col || 0})` : '';
+        renderDebugError(document.getElementById('gameCanvas'), 'ERROR: ' + String(msg) + loc);
         return false;
       };
 
