@@ -567,13 +567,106 @@
       const Haptics = {
         deviceEnabled: false,
         userEnabled: true,
+        _iosInput: null,
+        _iosLabel: null,
+        _timers: [],
+        _lastTickAt: 0,
+        _ensureIOSDom() {
+          if (this._iosInput && this._iosLabel) return true;
+          if (typeof document === 'undefined' || !document.body) return false;
+          try {
+            const hiddenStyle =
+              'position: fixed; top: 0; left: 0; width: 1px; height: 1px; ' +
+              'opacity: 0.001; pointer-events: none; z-index: -1; margin: 0; ' +
+              'padding: 0; border: 0; overflow: hidden;';
+
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.setAttribute('switch', '');
+            input.id = 'ios-haptic-switch';
+            input.setAttribute('aria-hidden', 'true');
+            input.tabIndex = -1;
+            input.style.cssText = hiddenStyle;
+            input.addEventListener('click', (e) => {
+              e.stopPropagation();
+            });
+
+            const label = document.createElement('label');
+            label.htmlFor = 'ios-haptic-switch';
+            label.setAttribute('aria-hidden', 'true');
+            label.style.cssText = hiddenStyle;
+            label.addEventListener('click', (e) => {
+              e.stopPropagation();
+            });
+
+            document.body.appendChild(input);
+            document.body.appendChild(label);
+            this._iosInput = input;
+            this._iosLabel = label;
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
+        clear() {
+          for (let i = 0; i < this._timers.length; i++) {
+            clearTimeout(this._timers[i]);
+          }
+          this._timers = [];
+        },
+        _triggerIOSTick() {
+          if (!this._ensureIOSDom()) return;
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - this._lastTickAt < 40) return;
+          this._lastTickAt = now;
+          try {
+            this._iosLabel.click();
+            if (document.activeElement === this._iosInput && typeof this._iosInput.blur === 'function') {
+              this._iosInput.blur();
+            }
+          } catch (_) {}
+        },
         pulse(pattern) {
           if (!this.deviceEnabled || !this.userEnabled) return;
           try {
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
               navigator.vibrate(pattern);
+              return;
             }
           } catch (_) {}
+
+          if (!IS_IOS && !this.deviceEnabled) return;
+          this.clear();
+
+          if (Array.isArray(pattern)) {
+            let delay = 0;
+            let lastScheduled = -Infinity;
+            for (let i = 0; i < pattern.length; i += 2) {
+              const dur = Number(pattern[i]) || 0;
+              const pause = Number(pattern[i + 1]) || 0;
+              if (dur > 0) {
+                const fireAt = lastScheduled < 0 ? delay : Math.max(delay, lastScheduled + 45);
+                lastScheduled = fireAt;
+                if (fireAt <= 0) {
+                  this._triggerIOSTick();
+                } else {
+                  const id = setTimeout(() => {
+                    if (this.deviceEnabled && this.userEnabled) this._triggerIOSTick();
+                  }, fireAt);
+                  this._timers.push(id);
+                }
+              }
+              delay += Math.max(0, dur) + Math.max(0, pause);
+            }
+          } else if (typeof pattern === 'number' && pattern > 0) {
+            this._triggerIOSTick();
+            if (pattern >= 35) {
+              const id = setTimeout(() => {
+                if (this.deviceEnabled && this.userEnabled) this._triggerIOSTick();
+              }, 55);
+              this._timers.push(id);
+            }
+          }
         }
       };
 
@@ -2050,7 +2143,7 @@
           this.audio = new AudioManager(this.saveManager);
           this.camera = new Camera();
           this.camera.enabled = this.saveManager.data.settings.screenShake !== false;
-          Haptics.deviceEnabled = this.profile.mode === 'MOBILE';
+          Haptics.deviceEnabled = this.profile.mode === 'MOBILE' || IS_IOS;
           Haptics.userEnabled = this.saveManager.data.settings.haptics !== false;
 
           this.particles = new ParticleSystem();
@@ -2294,7 +2387,7 @@
             pt.y = newA.y + Math.max(0.02, Math.min(0.98, ry)) * newA.h;
           };
           this.profile = newProfile;
-          Haptics.deviceEnabled = newProfile.mode === 'MOBILE';
+          Haptics.deviceEnabled = newProfile.mode === 'MOBILE' || IS_IOS;
           Haptics.userEnabled = this.saveManager.data.settings.haptics !== false;
           this.input.cancelAim();
           if (this.stagePlan) { this.obstacles = STAGE_PROGRESSION.buildObstacles(this.stagePlan.rawObstacles, newA); this.stagePlan.obstacles = this.obstacles; }
@@ -2351,6 +2444,7 @@
         _toggleHaptics() {
           const enabled = this.saveManager.toggleHaptics();
           Haptics.userEnabled = enabled;
+          if (!enabled) Haptics.clear();
           this.audio.buttonClick();
           if (enabled) Haptics.pulse(16);
         }
